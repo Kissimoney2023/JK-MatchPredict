@@ -2370,3 +2370,76 @@ button.book-cell[aria-pressed='true'] {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- Paste a slip, typed-leg slips ---------- */
+.slip-paste {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+.slip-paste textarea {
+  width: 100%;
+  min-height: 110px;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px var(--font-mono);
+  resize: vertical;
+}
+.slip-paste-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+.manual-save {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+.manual-save .slip-odds {
+  margin: 0;
+}
+.manual-result {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: var(--space-2);
+}
+.manual-result button {
+  min-width: 36px;
+  min-height: 28px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--fg-soft);
+  font: 600 12px var(--font-mono);
+  cursor: pointer;
+}
+.manual-result button[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+@media (max-width: 640px) {
+  .manual-save {
+    grid-template-columns: 1fr;
+  }
+}
+.slip-cards {
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+}
+.slip-card {
+  min-width: 0;
+}
+.slip-bought label {
+  min-width: 0;
+  max-width: 100%;
+}
+.slip-bought select {
+  width: 100%;
+  max-width: 100%;
+}

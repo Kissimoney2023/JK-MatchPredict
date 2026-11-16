@@ -1,9 +1,10 @@
 import {combinedPrice, parseOdds, slipSummary} from '/value.js';
 import {pickLabel, pickProbability} from '/pickstats.js';
 import {tierOf} from '/analysis.js';
-import {manualLeg, ticketOptions, MAX_TICKET_LEGS} from '/ticket.js';
+import {manualLeg, parseSlipText, ticketOptions, MAX_TICKET_LEGS} from '/ticket.js';
 import {$, esc} from '../dom.js';
 import {state} from '../state.js';
+import {addLocalSlip, renderSlips} from './slips.js';
 
 const selected = new Set(); // pick ids in the slip (this page load only)
 let combinedOddsText = '';
@@ -35,6 +36,18 @@ function saveManual() {
     // storage blocked: the legs live in the page only
   }
 }
+
+/** A default label for a slip saved from typed legs: today's date. */
+const defaultSlipLabel = () =>
+  'Slip ' + new Date().toLocaleDateString([], {weekday: 'short', day: 'numeric', month: 'short'});
+
+/** The box a whole slip can be pasted into, as the terminal prints it. */
+const pasteHtml = () =>
+  `<div class="slip-paste"><label class="slip-odds">Paste a slip (the terminal’s text: pick and price, market, match, league, date — or plain “name price” lines)<textarea id="slip-paste" rows="5" placeholder="Real Oviedo                1.65
+Endergebnis
+Real Oviedo : UD Las Palmas
+LaLiga 2, Fussball
+Mo. 02.11.2026 16:15"></textarea></label><div class="slip-paste-actions"><button type="button" class="secondary" data-paste-slip>Read slip</button><span class="muted">Every leg is added as a typed leg with its price; the app has no forecast for them.</span></div></div>`;
 
 const pct = (x) =>
   (x * 100 < 1 ? (x * 100).toFixed(2) : (x * 100).toFixed(x * 100 < 10 ? 1 : 0)) + '%';
@@ -70,7 +83,8 @@ export function slipHtml(
   oddsText = '',
   {legOdds = {}, boost = '', manual: typed = [], stake = '10'} = {},
 ) {
-  if (!picks.length && !typed.length) return '';
+  if (!picks.length && !typed.length)
+    return `<h3>Slip calculator</h3><p class="muted">Tick “Add to slip” on pending picks, or paste a slip, to compare ticket shapes and keep the record.</p>${pasteHtml()}`;
   const legs = [
     ...picks.map((p) => ({
       id: p.id,
@@ -123,7 +137,11 @@ export function slipHtml(
     : '';
   const stakeValue = Number(String(stake).replace(',', '.'));
   const ticket = `<div class="ticket-block">${ticketHtml(legs, stakeValue)}</div>`;
-  const manualForm = `<form id="manual-leg" class="manual-leg"><label class="slip-odds">Add a leg by hand (a match the app does not list)<input id="manual-label" maxlength="60" placeholder="e.g. Reims win" autocomplete="off" /></label><label class="slip-odds">Its price on the slip<input id="manual-odds" inputmode="decimal" placeholder="e.g. 1.57" autocomplete="off" /></label><button type="submit" class="secondary">Add leg</button></form><p class="muted">A typed leg’s chance is read from its price with a typical 5% margin removed; the app has no forecast for it.</p>`;
+  const manualForm = `<form id="manual-leg" class="manual-leg"><label class="slip-odds">Add a leg by hand (a match the app does not list)<input id="manual-label" maxlength="60" placeholder="e.g. Reims win" autocomplete="off" /></label><label class="slip-odds">Its price on the slip<input id="manual-odds" inputmode="decimal" placeholder="e.g. 1.57" autocomplete="off" /></label><button type="submit" class="secondary">Add leg</button></form><p class="muted">A typed leg’s chance is read from its price with a typical 5% margin removed; the app has no forecast for it.</p>${pasteHtml()}${
+    typed.length
+      ? `<div class="manual-save"><label class="slip-odds">Save the ${typed.length} typed leg${typed.length === 1 ? '' : 's'} as a slip under<input id="manual-slip-label" maxlength="40" value="${esc(defaultSlipLabel())}" autocomplete="off" /></label><button type="button" class="primary" data-save-manual-slip>Save as slip</button></div><p class="muted">A saved slip appears under Slips with the stake typed above; mark its legs won, lost or void there once the matches are played.</p>`
+      : ''
+  }`;
   return `<h3>Slip calculator</h3><ul class="slip-legs">${rows}</ul>${summary}${skipped}<div class="slip-prices"><label class="slip-odds">Total stake<input id="slip-stake" inputmode="decimal" value="${esc(String(stake))}" autocomplete="off" /></label><label class="slip-odds">Boost on the winnings, % (a CombiBoost)<input id="slip-boost" inputmode="decimal" placeholder="e.g. 5" value="${esc(boost)}" autocomplete="off" /></label><label class="slip-odds">Or the combined price as printed<input id="slip-odds" inputmode="decimal" placeholder="e.g. 80.35" value="${esc(oddsText)}" autocomplete="off" /></label></div>${ticket}${manualForm}<p class="muted">Type each leg’s price from the slip to get the combination’s price, or the printed combined price. Legs are treated as independent, which flatters a slip whose legs are related (two picks on one match, or on the same team’s matches). Every extra leg multiplies the chance of losing the lot; the fair odds show what the chain is worth before any margin. Virtual picks only.</p>`;
 }
 
@@ -132,7 +150,7 @@ export function renderSlip() {
   if (!box) return;
   for (const id of selected) if (!pending().some((p) => p.id === id)) selected.delete(id);
   const picks = pending().filter(inSlip);
-  box.classList.toggle('hidden', !picks.length && !manual.length);
+  box.classList.remove('hidden'); // the paste box is always there
   box.innerHTML = slipHtml(picks, combinedOddsText, {
     legOdds: legOddsText,
     boost: boostText,
@@ -170,11 +188,31 @@ export function initSlip() {
     $('#manual-label')?.focus();
   });
   $('#slip').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-manual-remove]');
-    if (!b) return;
-    manual.splice(Number(b.dataset.manualRemove), 1);
-    saveManual();
-    renderSlip();
+    const remove = e.target.closest('[data-manual-remove]');
+    if (remove) {
+      manual.splice(Number(remove.dataset.manualRemove), 1);
+      saveManual();
+      renderSlip();
+      return;
+    }
+    if (e.target.closest('[data-paste-slip]')) {
+      const legs = parseSlipText($('#slip-paste')?.value ?? '');
+      const known = new Set(manual.map((l) => l.label));
+      for (const leg of legs) if (!known.has(leg.label)) manual.push(leg);
+      saveManual();
+      renderSlip();
+      return;
+    }
+    if (e.target.closest('[data-save-manual-slip]')) {
+      const label = ($('#manual-slip-label')?.value || defaultSlipLabel()).trim().slice(0, 40);
+      if (!manual.length) return;
+      addLocalSlip(label, manual, Number(String(stakeText).replace(',', '.')));
+      manual = [];
+      saveManual();
+      renderSlip();
+      renderSlips(state.picks);
+      $('#slips')?.scrollIntoView({block: 'start', behavior: 'smooth'});
+    }
   });
   $('#slip').addEventListener('input', (e) => {
     const t = e.target;

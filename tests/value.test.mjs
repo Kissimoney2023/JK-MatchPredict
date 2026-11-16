@@ -121,5 +121,5 @@ test('the page helpers render safely', async () => {
   assert.match(slip, /about 1 in 3/);
   assert.match(slip, /price 3\.50/);
   assert.match(slip, /\+5%/, '0.3 × 3.5 = 1.05');
-  assert.equal(slipHtml([], ''), '');
+  assert.match(slipHtml([], ''), /slip-paste/, 'an empty slip still offers the paste box');
 });

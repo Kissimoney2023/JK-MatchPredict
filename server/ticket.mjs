@@ -261,3 +261,56 @@ export function shapeReturn(legs, ticketLines, {stake = 1} = {}) {
     fairPriced: legs.some((l) => !(Number(l.odds) > 1)),
   };
 }
+
+// ---- Pasted slips ------------------------------------------------------------------------------
+
+const PICK_LINE = /^(.+?)\s+(\d+[.,]\d{2})$/;
+const SLIP_TOTALS =
+  /^(gesamtquote|gesamteinsatz|max\.?\s*gewinn|möglicher gewinn|einsatz|quote)\b/i;
+const DATE_LINE = /^(?:Mo|Di|Mi|Do|Fr|Sa|So)\.\s+(\d{2})\.(\d{2})\.(\d{4})\s+(\d{2}):(\d{2})$/;
+const MATCH_LINE = /\s:\s|:$/;
+
+/**
+ * Legs from a slip's text as a Swiss betting terminal prints it (pick and price on one line,
+ * then market, match, league and date) or as plain "name price" lines. Each leg carries the
+ * pick, price, market, match and kickoff when present, a label for the slip calculator, and
+ * the chance the price implies with a typical margin removed. Slip totals are not legs.
+ */
+export function parseSlipText(text) {
+  const lines = String(text ?? '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const legs = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = PICK_LINE.exec(lines[i]);
+    if (!m || SLIP_TOTALS.test(m[1])) continue;
+    const pick = m[1].trim();
+    const odds = m[2].replace(',', '.');
+    let market = null;
+    let match = null;
+    let kickoff = null;
+    // A terminal block: the lines up to the date (or the next pick line) describe the leg.
+    let j = i + 1;
+    const block = [];
+    while (j < lines.length && !PICK_LINE.test(lines[j]) && block.length < 6) {
+      block.push(lines[j]);
+      if (DATE_LINE.test(lines[j])) break;
+      j++;
+    }
+    const matchAt = block.findIndex((l) => MATCH_LINE.test(l));
+    if (matchAt >= 0) {
+      market = matchAt > 0 ? block[0] : null;
+      match = block[matchAt];
+      if (/:$/.test(match) && block[matchAt + 1]) match = `${match} ${block[matchAt + 1]}`;
+      const date = block.map((l) => DATE_LINE.exec(l)).find(Boolean);
+      if (date) kickoff = `${date[3]}-${date[2]}-${date[1]}T${date[4]}:${date[5]}`;
+      i = j; // the block is consumed
+    }
+    const plain = market === null || /^endergebnis$/i.test(market);
+    const label = match ? `${pick}${plain ? '' : ` (${market})`} · ${match}` : pick;
+    const leg = manualLeg({label, odds});
+    if (leg) legs.push({...leg, pick, market, match, kickoff});
+  }
+  return legs;
+}

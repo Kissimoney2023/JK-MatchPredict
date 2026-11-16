@@ -33,7 +33,13 @@ const kickoff = (pick) => Date.parse(pick.forecast?.kickoff) || pick.createdAt |
  * 'selection' (any betting-slip cell, by its id).
  */
 export const pickMarket = (pick) =>
-  pick?.market === 'totals' ? 'totals' : pick?.market === 'selection' ? 'selection' : 'result';
+  pick?.market === 'totals'
+    ? 'totals'
+    : pick?.market === 'selection'
+      ? 'selection'
+      : pick?.market === 'manual'
+        ? 'manual' // a leg typed in by hand (a match the app does not list)
+        : 'result';
 
 const RESULT_SYMBOLS = ['1', 'X', '2'];
 const SELECTION_KINDS = {
@@ -90,6 +96,7 @@ export function selectionLabel(id, f = {}) {
 /** What was picked, in words: "Arsenal win", "Draw", "Over 2.5 goals", "Handicap 0:1 · Draw". */
 export function pickLabel(pick) {
   const f = pick?.forecast ?? {};
+  if (pickMarket(pick) === 'manual') return String(pick.label ?? 'Typed leg');
   if (pickMarket(pick) === 'selection') return selectionLabel(pick.selection, f);
   if (pickMarket(pick) === 'totals')
     return `${pick.outcome === 0 ? 'Over' : 'Under'} ${pick.line} goals`;
@@ -105,7 +112,8 @@ export function pickPrice(pick) {
 /** The forecast's chance (percent) for what was picked, or NaN when the forecast has none. */
 export function pickProbability(pick) {
   const f = pick?.forecast;
-  if (pickMarket(pick) === 'selection') return Number(pick.probability);
+  if (pickMarket(pick) === 'selection' || pickMarket(pick) === 'manual')
+    return Number(pick.probability);
   if (pickMarket(pick) === 'totals') {
     const line = f?.goals?.lines?.find((l) => Number(l.line) === Number(pick.line));
     return line ? Number(pick.outcome === 0 ? line.over : line.under) : NaN;
@@ -115,7 +123,7 @@ export function pickProbability(pick) {
 
 /** Whether the pick sided with the forecast (for totals: the side it put above 50%); null if unknown. */
 export function pickFollowsForecast(pick) {
-  if (pickMarket(pick) === 'totals' || pickMarket(pick) === 'selection') {
+  if (pickMarket(pick) !== 'result') {
     const p = pickProbability(pick);
     return Number.isFinite(p) ? p >= 50 : null;
   }
@@ -125,6 +133,7 @@ export function pickFollowsForecast(pick) {
 
 /** Short name of the kind of pick, for grouping: "Home win", "Draw", "Away win", "Over 2.5". */
 export function pickKind(pick) {
+  if (pickMarket(pick) === 'manual') return 'Typed in';
   if (pickMarket(pick) === 'selection') {
     const [kind, ...rest] = String(pick.selection ?? '').split(':');
     if (kind === 'result') return OUTCOME_LABELS[Number(rest[0])] ?? 'Other';

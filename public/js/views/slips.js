@@ -4,25 +4,83 @@ import {$, esc} from '../dom.js';
 
 const STATUS = {won: 'Won', lost: 'Lost', pending: 'Open', void: 'Void'};
 const SHAPES_KEY = 'jk-slip-shapes'; // slip label -> {shape, stake}, this browser only
+const LOCAL_KEY = 'jk-local-slips'; // slip label -> {stake, shape, legs: [{label, odds, p, result}]}
 const DEFAULT_STAKE = 5;
 
-function loadShapes() {
+const readJson = (key, fallback) => {
   try {
-    const v = JSON.parse(localStorage.getItem(SHAPES_KEY) || '{}');
-    return v && typeof v === 'object' ? v : {};
+    const v = JSON.parse(localStorage.getItem(key) || 'null');
+    return v && typeof v === 'object' ? v : fallback;
   } catch {
-    return {};
+    return fallback;
   }
-}
-function saveShapes(shapes) {
+};
+const writeJson = (key, value) => {
   try {
-    localStorage.setItem(SHAPES_KEY, JSON.stringify(shapes));
+    localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    // storage blocked: the choice lives in the page only
+    // storage blocked: the data lives in the page only
   }
+};
+const loadShapes = () => readJson(SHAPES_KEY, {});
+const saveShapes = (shapes) => writeJson(SHAPES_KEY, shapes);
+
+/** Slips made of typed legs (matches the app does not list), kept in this browser. */
+export const loadLocalSlips = () => readJson(LOCAL_KEY, {});
+export const saveLocalSlips = (slips) => writeJson(LOCAL_KEY, slips);
+
+/** Adds typed legs to a local slip (a new one, or more legs on an existing label). */
+export function addLocalSlip(label, legs, stake) {
+  const slips = loadLocalSlips();
+  const current = slips[label] ?? {legs: []};
+  const known = new Set(current.legs.map((l) => l.label));
+  slips[label] = {
+    ...current,
+    stake: Number(stake) > 0 ? Number(stake) : (current.stake ?? DEFAULT_STAKE),
+    legs: [
+      ...current.legs,
+      ...legs
+        .filter((l) => !known.has(l.label))
+        .map((l) => ({
+          label: l.label,
+          odds: l.odds,
+          p: l.p,
+          kickoff: l.kickoff ?? null,
+          result: null,
+        })),
+    ],
+  };
+  saveLocalSlips(slips);
+  return slips[label];
 }
 
+/** Local slips as pick-shaped records, so the summary and the cards treat them like picks. */
+const localPicks = (local) =>
+  Object.entries(local).flatMap(([label, slip]) =>
+    (slip.legs ?? []).map((l, i) => ({
+      id: `local:${label}:${i}`,
+      market: 'manual',
+      label: l.label,
+      price: l.odds,
+      probability: l.p,
+      slip: label,
+      outcome: 0,
+      result: l.result ?? null,
+      local: true,
+      index: i,
+      forecast: {kickoff: l.kickoff ?? null},
+    })),
+  );
+
 const money = (x) => (x > 0 ? '+' : '') + x.toFixed(2);
+
+const resultButtons = (p) =>
+  `<span class="manual-result">${['correct', 'incorrect', 'void']
+    .map(
+      (r) =>
+        `<button type="button" data-manual-result="${esc(p.slip)}:${p.index}:${r}" aria-pressed="${p.result === r}" aria-label="${r === 'correct' ? 'won' : r === 'incorrect' ? 'lost' : 'void'}">${r === 'correct' ? '✓' : r === 'incorrect' ? '✗' : 'void'}</button>`,
+    )
+    .join('')}</span>`;
 
 const legHtml = (p) => {
   const f = p.forecast ?? {};
@@ -36,7 +94,8 @@ const legHtml = (p) => {
         : p.result === 'void'
           ? '<span class="tag">void</span>'
           : '<span class="tag">open</span>';
-  return `<li class="slip-card-leg">${mark}<span class="slip-card-what">${esc(f.home)} v ${esc(f.away)}: <strong>${esc(pickLabel(p))}</strong><small class="muted">${Number.isFinite(chance) ? chance + '%' : 'no estimate'}${price ? ' · at ' + price.toFixed(2) : ''}${p.score ? ' · ' + esc(p.score) : ''}</small></span></li>`;
+  const who = p.local ? '' : `${esc(f.home)} v ${esc(f.away)}: `;
+  return `<li class="slip-card-leg">${mark}<span class="slip-card-what">${who}<strong>${esc(pickLabel(p))}</strong><small class="muted">${Number.isFinite(chance) ? chance + '%' : 'no estimate'}${price ? ' · at ' + price.toFixed(2) : ''}${p.score ? ' · ' + esc(p.score) : ''}${p.local ? ' · typed in' : ''}</small>${p.local ? resultButtons(p) : ''}</span></li>`;
 };
 
 /** The slip's legs in chance order, as the ticket module wants them, results included. */
@@ -50,6 +109,11 @@ const ticketLegs = (slip) =>
       odds: pickPrice(p),
       result: p.result ?? null,
     }));
+
+/** The shape and stake chosen for a slip: the stored choice, else what a local slip was saved with. */
+const choiceFor = (label, shapes, local) =>
+  shapes[label] ??
+  (local[label] ? {shape: local[label].shape, stake: local[label].stake} : undefined);
 
 /** The "bought as" controls and, once settled, the money, for one slip. */
 function boughtHtml(slip, chosen) {
@@ -87,10 +151,10 @@ function boughtHtml(slip, chosen) {
 }
 
 /** Staked, returned and net over the settled slips with a shape, and had the recommendation been bought each time. */
-function moneySummary(slips, shapes) {
+function moneySummary(slips, shapes, local) {
   const t = {staked: 0, returned: 0, recommended: 0, n: 0};
   for (const slip of slips) {
-    const chosen = shapes[slip.label];
+    const chosen = choiceFor(slip.label, shapes, local);
     if (!chosen?.shape) continue;
     const legs = ticketLegs(slip);
     const lines = shapeLines(chosen.shape, legs);
@@ -110,38 +174,54 @@ function moneySummary(slips, shapes) {
 }
 
 /** The picks placed together, slip by slip, with how each one went and what it returned. */
-export function slipsBlock(picks, {shapes = loadShapes()} = {}) {
-  const s = slipsSummary(picks);
+export function slipsBlock(picks, {shapes = loadShapes(), local = loadLocalSlips()} = {}) {
+  const s = slipsSummary([...picks, ...localPicks(local)]);
   if (!s.slips.length) return '';
   const cards = s.slips
     .map(
       (slip) =>
-        `<article class="slip-card slip-${slip.status}"><div class="match-top"><strong>${esc(slip.label)}</strong><span class="tag">${STATUS[slip.status]}</span></div><ul class="slip-card-legs">${slip.legs.map(legHtml).join('')}</ul><p class="muted">${slip.n} leg${slip.n === 1 ? '' : 's'}${slip.price ? ` · price ${slip.price.toFixed(2)}` : ''}${slip.probability ? ` · chance at placement ${slip.probability}% (fair ${slip.fairOdds.toFixed(2)})` : ''}${slip.status === 'lost' ? ` · lost on ${slip.lostLegs.map((p) => esc(pickLabel(p))).join(', ')}` : ''}</p>${boughtHtml(slip, shapes[slip.label])}</article>`,
+        `<article class="slip-card slip-${slip.status}"><div class="match-top"><strong>${esc(slip.label)}</strong><span class="tag">${STATUS[slip.status]}</span></div><ul class="slip-card-legs">${slip.legs.map(legHtml).join('')}</ul><p class="muted">${slip.n} leg${slip.n === 1 ? '' : 's'}${slip.price ? ` · price ${slip.price.toFixed(2)}` : ''}${slip.probability ? ` · chance at placement ${slip.probability}% (fair ${slip.fairOdds.toFixed(2)})` : ''}${slip.status === 'lost' ? ` · lost on ${slip.lostLegs.map((p) => esc(pickLabel(p))).join(', ')}` : ''}</p>${boughtHtml(slip, choiceFor(slip.label, shapes, local))}</article>`,
     )
     .join('');
-  return `<h3>Slips</h3><p class="muted">${s.won} won · ${s.lost} lost · ${s.pending} open · legs ${s.legsCorrect} of ${s.legsSettled} settled legs won.${esc(moneySummary(s.slips, shapes))}</p><div class="slip-cards">${cards}</div>`;
+  return `<h3>Slips</h3><p class="muted">${s.won} won · ${s.lost} lost · ${s.pending} open · legs ${s.legsCorrect} of ${s.legsSettled} settled legs won.${esc(moneySummary(s.slips, shapes, local))}</p><div class="slip-cards">${cards}</div>`;
 }
 
 let wired = false;
+let lastPicks = [];
 
 export function renderSlips(picks) {
+  lastPicks = picks;
   const box = $('#slips');
   if (!box) return;
   box.innerHTML = slipsBlock(picks);
   box.classList.toggle('hidden', !box.innerHTML);
   if (wired) return;
   wired = true;
-  const update = (label, patch) => {
+  const updateChoice = (label, patch) => {
     const shapes = loadShapes();
     shapes[label] = {...(shapes[label] ?? {}), ...patch};
     saveShapes(shapes);
-    box.innerHTML = slipsBlock(picks, {shapes});
+    renderSlips(lastPicks);
   };
   box.addEventListener('change', (e) => {
     const t = e.target;
-    if (t.dataset.slipShape !== undefined) update(t.dataset.slipShape, {shape: t.value});
+    if (t.dataset.slipShape !== undefined) updateChoice(t.dataset.slipShape, {shape: t.value});
     else if (t.dataset.slipStake !== undefined)
-      update(t.dataset.slipStake, {stake: Number(String(t.value).replace(',', '.')) || 0});
+      updateChoice(t.dataset.slipStake, {stake: Number(String(t.value).replace(',', '.')) || 0});
+  });
+  box.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-manual-result]');
+    if (!b) return;
+    const parts = b.dataset.manualResult.split(':');
+    const result = parts.pop();
+    const index = Number(parts.pop());
+    const label = parts.join(':');
+    const local = loadLocalSlips();
+    const leg = local[label]?.legs?.[index];
+    if (!leg) return;
+    leg.result = leg.result === result ? null : result; // a second tap undoes it
+    saveLocalSlips(local);
+    renderSlips(lastPicks);
   });
 }
 
