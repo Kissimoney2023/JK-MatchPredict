@@ -12,6 +12,7 @@ export function renderConnection(error = '') {
   }
 
   const providers = state.providers
+    .filter((p) => !p.keyless) // a keyless archive needs no setup, so it is not listed here
     .map(
       (p) =>
         `${esc(p.name)}: ${p.disabled ? 'switched off' : p.configured ? 'key configured' : p.role === 'Enrichment' ? 'optional' : 'key needed'}`,

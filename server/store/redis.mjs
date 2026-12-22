@@ -10,6 +10,7 @@ const TTL_BY_PREFIX = {
   'planblock/': DAY,
   'listing/': 7 * DAY,
   'forecast/': 30 * DAY,
+  'openfootball/': 60 * DAY,
 };
 const ttlFor = (key) => Object.entries(TTL_BY_PREFIX).find(([p]) => key.startsWith(p))?.[1];
 
