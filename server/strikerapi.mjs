@@ -174,6 +174,7 @@ const WORD_ALIASES = {
   lyonnais: 'lyon',
   crvena: 'red',
   zvezda: 'star',
+  bor: 'borussia',
 };
 
 // Club-type words that add nothing to identity ("SK Slavia", "SL Benfica", "Lille OSC").
@@ -228,6 +229,7 @@ function tokens(name) {
   const distinctive = all.filter((t) => !GENERIC_WORDS.has(t) && !isNumber(t));
   return distinctive.length ? distinctive : all;
 }
+export const teamTokens = tokens;
 
 /** True when one team name's words are all contained in the other's ("Arsenal FC" ~ "Arsenal"). */
 export function sameTeam(a, b) {

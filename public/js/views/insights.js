@@ -45,6 +45,45 @@ function competitionMeetings(h, home, away) {
   return `<p class="muted">${h.meetings} meetings${since}: ${esc(home)} ${h.winsHome}W · ${h.draws}D · ${esc(away)} ${h.winsAway}W (goals ${h.goalsHome}–${h.goalsAway})</p><ul class="games">${list}</ul>`;
 }
 
+/**
+ * League meetings since 2010/11 and the league's base rates, from the openfootball archive
+ * (public domain, entered by volunteers, so the running season can trail by weeks or months).
+ */
+function archiveBlock(a, names) {
+  if (!a) return '';
+  const parts = [];
+  const h = a.headToHead;
+  if (h?.meetings) {
+    const list = h.matches
+      .map(
+        (m) =>
+          `<li>${esc(m.date)} · ${esc(m.home)} ${esc(m.score)} ${esc(m.away)}${m.halfTime ? ` <span class="muted">(half-time ${esc(m.halfTime)})</span>` : ''}</li>`,
+      )
+      .join('');
+    const g = h.atHome;
+    const ground = g.played
+      ? ` At ${esc(names.home)}: ${g.wins}W · ${g.draws}D · ${g.losses}L in ${g.played}.`
+      : '';
+    parts.push(
+      `<p class="muted">${h.meetings} league meeting${h.meetings === 1 ? '' : 's'} on record since ${esc(h.firstMeeting.slice(0, 4))}: ${esc(names.home)} ${h.winsHome}W · ${h.draws}D · ${esc(names.away)} ${h.winsAway}W (goals ${h.goalsHome}–${h.goalsAway}).${ground}</p><ul class="games">${list}</ul>`,
+    );
+  } else if (h) parts.push('<p class="muted">No league meetings on record.</p>');
+  const p = a.profile;
+  if (p) {
+    const half =
+      p.firstHalfShare !== null ? ` · ${pct(p.firstHalfShare)}% of goals before the break` : '';
+    parts.push(
+      `<p class="muted">What usually happens in the ${esc(a.league)} (${p.matches} matches, ${esc(p.from.slice(0, 4))} to ${esc(p.to.slice(0, 4))}): home win ${pct(p.homeWin)}% · draw ${pct(p.draw)}% · away win ${pct(p.awayWin)}% · ${p.goalsPerMatch.toFixed(2)} goals a match · over 2.5 in ${pct(p.over25)}% · both teams scored in ${pct(p.bothScored)}%${half}. Base rates, not a forecast for this match.</p>`,
+    );
+  }
+  if (!parts.length) return '';
+  const through = a.through ? `; its newest result is from ${esc(a.through)}` : '';
+  const missing = a.missingSeasons?.length
+    ? ` The archive has no results for ${esc(a.missingSeasons.join(', '))}, so this record is incomplete.`
+    : '';
+  return `<h4>League record (archive)</h4>${parts.join('')}<p class="muted">Source: openfootball, public-domain results entered by volunteers${through}, so recent matches may be missing. League matches only.${missing}</p>`;
+}
+
 function eloBlock(elo) {
   const pct = Math.round(elo.expectedHomeScore * 100);
   return `<p class="muted">${esc(elo.home.name)} ${Math.round(elo.home.elo)} · ${esc(elo.away.name)} ${Math.round(elo.away.elo)}. Expected score for the home side: ${pct}% (includes a 60-point home bonus). Ratings move only on this competition’s matches, so they are thin and not comparable across leagues.</p>`;
@@ -178,6 +217,7 @@ function render(data) {
     sections.push(
       `<h4>All-time meetings in this competition</h4>${competitionMeetings(data.competitionHeadToHead, forecast.home, forecast.away)}`,
     );
+  sections.push(archiveBlock(data.archive, names));
   if (data.elo) sections.push(`<h4>Competition Elo</h4>${eloBlock(data.elo)}`);
   if (data.market && !String(forecast.modelVersion || '').startsWith('market'))
     sections.push(`<h4>Market view</h4>${marketBlock(data.market)}`);
@@ -213,4 +253,5 @@ export async function loadInsights(matchKey, listing = state.listing) {
   }
 }
 export const xgBlockForTest = xgBlock;
+export const archiveBlockForTest = archiveBlock;
 export const lineupsBlockForTest = lineupsBlock;

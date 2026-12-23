@@ -6,6 +6,7 @@ import {createLookup} from './service/lookup.mjs';
 import {createHistory} from './service/history.mjs';
 import {createStandings} from './service/standings.mjs';
 import {createStrikerApi} from './service/strikerapi.mjs';
+import {createOpenFootball} from './service/openfootball.mjs';
 import {createInsights} from './service/insights.mjs';
 import {createForecast} from './service/forecast.mjs';
 import {createPicks} from './service/picks.mjs';
@@ -36,6 +37,7 @@ export function createService({env: rawEnv, store, fetcher = fetch, now = Date.n
   const storage = createStorage({store, now});
   const provider = createProviderClient({env, store, fetcher, now, storage});
   const strikerApi = createStrikerApi({env, provider, now});
+  const openFootball = createOpenFootball({env, store, storage, fetcher, now});
   const {catalog, league} = createCatalog({env, provider, strikerApi});
   const {fixtures} = createFixtures({env, store, provider, league, strikerApi});
   const lookup = createLookup({env, provider, strikerApi});
@@ -51,6 +53,7 @@ export function createService({env: rawEnv, store, fetcher = fetch, now = Date.n
     strikerApi,
     standings,
     lineups,
+    openFootball,
   });
   // Fixture lists include each team's recent form when its history is already cached.
   const fixturesWithForm = async (params) => {
@@ -131,6 +134,14 @@ export function createService({env: rawEnv, store, fetcher = fetch, now = Date.n
       },
       {name: 'football-data.org', configured: !!env.FOOTBALL_DATA_ORG_KEY, role: 'Fallback'},
       {name: 'StrikerAPI', configured: !!env.STRIKERAPI_API_KEY, role: 'Enrichment'},
+      // Public-domain results archive: no key, on unless OPENFOOTBALL=off.
+      {
+        name: 'openfootball',
+        configured: openFootball.enabled(),
+        role: 'Archive',
+        keyless: true,
+        ...(openFootball.enabled() ? {} : {disabled: true}),
+      },
     ],
   });
 

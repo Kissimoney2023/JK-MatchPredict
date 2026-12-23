@@ -73,6 +73,19 @@ export function createDiagnostics({env, now, storage, store, supabase, accountPr
             'Not set. Optional: adds bookmaker-based forecasts, Elo and head-to-head.',
           ),
     );
+    const archiveOff = ['off', 'false', '0', 'no'].includes(
+      String(env.OPENFOOTBALL ?? '').toLowerCase(),
+    );
+    out.push(
+      item(
+        'openfootball',
+        'openfootball (results archive)',
+        'info',
+        archiveOff
+          ? 'Switched off (OPENFOOTBALL=off): no league meetings or base rates on the analysis.'
+          : 'On. No key needed: league meetings since 2010 and league base rates, read from the public openfootball files and kept for a week.',
+      ),
+    );
     return out;
   }
 

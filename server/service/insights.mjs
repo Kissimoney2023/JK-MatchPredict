@@ -20,6 +20,7 @@ export function createInsights({
   strikerApi,
   standings,
   lineups,
+  openFootball,
 }) {
   const {read} = storage;
 
@@ -129,10 +130,11 @@ export function createInsights({
   /**
    * Detailed insights for one listed match: recent form and 12-month meetings
    * (football-data.org), plus, when StrikerAPI is configured, all-time competition
-   * head-to-head, competition Elo ratings and the market line. Each part is optional.
+   * head-to-head, competition Elo ratings and the market line, and league meetings since
+   * 2010/11 with the league's base rates from the openfootball archive. Each part is optional.
    */
   async function insights(key, listingId) {
-    if (!env.FOOTBALL_DATA_ORG_KEY && !strikerApi.enabled())
+    if (!env.FOOTBALL_DATA_ORG_KEY && !strikerApi.enabled() && !openFootball?.enabled())
       throw new AppError(503, 'not_configured', 'No insights data source is configured.');
     if (!/^[a-f0-9]{64}$/.test(listingId || ''))
       throw new AppError(400, 'listing', 'Refresh the match browser first.');
@@ -140,20 +142,22 @@ export function createInsights({
     const known = listing?.items?.find((f) => f.key === key);
     if (!known) throw new AppError(404, 'fixture', 'Load this match from the match browser first.');
 
-    const [form, market, elo, competitionHeadToHead, position, xg, teamSheets] = await Promise.all([
-      env.FOOTBALL_DATA_ORG_KEY
-        ? formInsights(known).then(
-            (value) => value,
-            (error) => ({error}),
-          )
-        : null,
-      strikerApi.marketFor(known),
-      strikerApi.eloFor(known),
-      strikerApi.headToHeadFor(known),
-      leaguePosition(known),
-      strikerApi.xgFor ? strikerApi.xgFor(known) : null,
-      lineups ? lineups.get(matchKey(known)).catch(() => null) : null,
-    ]);
+    const [form, market, elo, competitionHeadToHead, position, xg, teamSheets, archive] =
+      await Promise.all([
+        env.FOOTBALL_DATA_ORG_KEY
+          ? formInsights(known).then(
+              (value) => value,
+              (error) => ({error}),
+            )
+          : null,
+        strikerApi.marketFor(known),
+        strikerApi.eloFor(known),
+        strikerApi.headToHeadFor(known),
+        leaguePosition(known),
+        strikerApi.xgFor ? strikerApi.xgFor(known) : null,
+        lineups ? lineups.get(matchKey(known)).catch(() => null) : null,
+        openFootball ? openFootball.insightsFor(known) : null,
+      ]);
     const formResult = form?.error ? null : form;
     const extras = {
       market,
@@ -162,9 +166,19 @@ export function createInsights({
       leaguePosition: position,
       xg,
       lineups: teamSheets,
+      archive,
     };
     // Nothing at all to show: surface the form error instead of an empty panel.
-    if (!formResult && !market && !elo && !competitionHeadToHead && !position && !xg && !teamSheets)
+    if (
+      !formResult &&
+      !market &&
+      !elo &&
+      !competitionHeadToHead &&
+      !position &&
+      !xg &&
+      !teamSheets &&
+      !archive
+    )
       throw (
         form?.error ?? new AppError(404, 'insights', 'No insights are available for this match.')
       );
